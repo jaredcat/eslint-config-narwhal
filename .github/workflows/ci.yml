@@ -5,6 +5,10 @@ name: CI
   push:
     branches: [main]
   pull_request: {}
+  # Update peers dispatches this for dependency bumps. Those commits are not
+  # opened as pull requests: Actions holds github-actions PRs for approval, and
+  # merging before approval fails the run.
+  workflow_dispatch: {}
 
 jobs:
   test:

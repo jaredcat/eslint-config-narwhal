@@ -84,9 +84,9 @@ This repo dogfoods the same entry via [`eslint.config.js`](eslint.config.js) (`n
 ## Automation
 
 - Daily workflow bumps the peers `eslint` / `typescript-eslint` and bundled `@eslint/js` / unicorn / sonarjs / eslint-config-prettier, runs `npm run sync`, then lint/test.
-- If `conflicts.json` is **unchanged**, it patch-bumps the package version and merges without review.
+- If `conflicts.json` is **unchanged**, it patch-bumps the package version, runs CI on that commit, and pushes it to `main`. It does not open a pull request.
 - If conflict offs **change**, it opens a PR and leaves it for review.
-- Pushing a new `package.json` version to `main` creates a GitHub release tag (`v*`) and publishes to npm.
+- A new `package.json` version on `main` is tagged (`v*`) and published to npm.
 
 ## License
 

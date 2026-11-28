@@ -53,7 +53,7 @@ jobs:
         run: |
           if git diff --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "No dependency or generated-file updates — skipping PR."
+            echo "No dependency or generated-file updates — skipping release."
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
             git diff --stat
@@ -65,7 +65,7 @@ jobs:
         run: |
           if cmp -s /tmp/conflicts.before.json conflicts.json; then
             echo "safe=true" >> "$GITHUB_OUTPUT"
-            echo "Conflict rules unchanged — will merge without review."
+            echo "Conflict rules unchanged — will run CI, then push to main."
           else
             echo "safe=false" >> "$GITHUB_OUTPUT"
             echo "::warning::conflicts.json changed; PR will require review (detect-conflicts output shifted)."
@@ -74,44 +74,82 @@ jobs:
 
       - name: Bump package patch version when safe
         if: steps.changes.outputs.changed == 'true' && steps.gate.outputs.safe == 'true'
-        run: npm version patch --no-git-tag-version
+        run: |
+          npm version patch --no-git-tag-version
+          npx prettier --write package.json
+
+      # A GITHUB_TOKEN pull request cannot start pull_request CI until someone
+      # approves it. Merging immediately then fails that run ("required approval
+      # but was not approved before it expired"). Push a side branch, dispatch
+      # CI, and fast-forward main only after it passes. GITHUB_TOKEN pushes do
+      # not trigger workflows, so Release is dispatched explicitly.
+      # Conflict-rule changes still open a pull request and wait for review.
+      - name: Push safe update branch
+        if: steps.changes.outputs.changed == 'true' && steps.gate.outputs.safe == 'true'
+        run: |
+          git add -A
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'chore: update eslint dependencies'
+          if git ls-remote --exit-code --heads origin chore/update-peers-safe >/dev/null; then
+            git push origin --delete chore/update-peers-safe
+          fi
+          git push origin HEAD:chore/update-peers-safe
+
+      - name: Run CI before publishing
+        if: steps.changes.outputs.changed == 'true' && steps.gate.outputs.safe == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          before_ids="$(gh run list --workflow=ci.yml --branch=chore/update-peers-safe --event=workflow_dispatch --limit=20 --json databaseId --jq '.[].databaseId')"
+          gh workflow run ci.yml --ref chore/update-peers-safe
+          run_id=""
+          for _ in $(seq 1 60); do
+            candidates="$(gh run list --workflow=ci.yml --branch=chore/update-peers-safe --event=workflow_dispatch --limit=5 --json databaseId --jq '.[].databaseId')"
+            while IFS= read -r rid; do
+              [ -z "$rid" ] && continue
+              if ! printf '%s\n' "$before_ids" | grep -qx "$rid"; then
+                run_id="$rid"
+                break
+              fi
+            done <<EOF
+          $candidates
+          EOF
+            [ -n "$run_id" ] && break
+            sleep 5
+          done
+          if [ -z "$run_id" ]; then
+            echo "CI run did not start" >&2
+            exit 1
+          fi
+          echo "Waiting for CI run $run_id"
+          gh run watch "$run_id" --exit-status
+
+      - name: Fast-forward main
+        if: steps.changes.outputs.changed == 'true' && steps.gate.outputs.safe == 'true'
+        run: git push origin HEAD:main
+
+      - name: Release tag + npm publish
+        if: steps.changes.outputs.changed == 'true' && steps.gate.outputs.safe == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run release.yml --ref main
+
+      - name: Delete temporary update branch
+        if: success() && steps.changes.outputs.changed == 'true' && steps.gate.outputs.safe == 'true'
+        run: git push origin --delete chore/update-peers-safe || true
 
       - name: Create pull request
-        id: cpr
-        if: steps.changes.outputs.changed == 'true'
+        if: steps.changes.outputs.changed == 'true' && steps.gate.outputs.safe != 'true'
         uses: peter-evans/create-pull-request@v8
         with:
           branch: chore/update-peers
           delete-branch: true
-          title: >-
-            ${{ steps.gate.outputs.safe == 'true'
-            && 'chore: update eslint dependencies'
-            || 'chore: update eslint dependencies (conflict rules changed — review)' }}
-          commit-message: >-
-            ${{ steps.gate.outputs.safe == 'true'
-            && 'chore: update eslint dependencies'
-            || 'chore: update eslint dependencies (conflict rules changed)' }}
+          title: 'chore: update eslint dependencies (conflict rules changed — review)'
+          commit-message: 'chore: update eslint dependencies (conflict rules changed)'
           body: |
             Automated dependency bump for peers `eslint` / `typescript-eslint` and bundled `@eslint/js` / unicorn / sonarjs / eslint-config-prettier.
 
             - Sync via `npm run sync`
             - Lint / format / test passed in this workflow
-            - Conflict-rule gate: **${{ steps.gate.outputs.safe == 'true' && 'unchanged (merging without review)' || 'CHANGED — please review conflicts.json / generated-offs.ts' }}**
-
-      # Merge immediately when safe (tests already ran here). Do not wait on PR CI —
-      # GITHUB_TOKEN merges do not trigger push workflows, so dispatch Release explicitly.
-      # Conflict-rule changes stay open for review.
-      - name: Merge when safe
-        if: steps.changes.outputs.changed == 'true' && steps.gate.outputs.safe == 'true' && steps.cpr.outputs.pull-request-number
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh pr merge "${{ steps.cpr.outputs.pull-request-number }}" \
-            --squash \
-            --delete-branch
-
-      - name: Release tag + npm publish
-        if: steps.changes.outputs.changed == 'true' && steps.gate.outputs.safe == 'true' && steps.cpr.outputs.pull-request-number
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh workflow run release.yml --ref main
+            - Conflict-rule gate: **CHANGED — please review conflicts.json / generated-offs.ts**
