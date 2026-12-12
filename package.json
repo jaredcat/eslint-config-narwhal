@@ -1,6 +1,6 @@
 {
   "name": "eslint-config-narwhal",
-  "version": "2.1.23",
+  "version": "2.1.24",
   "description": "SonarJS + Unicorn — with resolved conflicts",
   "type": "module",
   "exports": {
