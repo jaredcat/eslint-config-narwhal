@@ -1,6 +1,6 @@
 {
   "name": "eslint-config-narwhal",
-  "version": "2.1.24",
+  "version": "2.1.25",
   "description": "SonarJS + Unicorn — with resolved conflicts",
   "type": "module",
   "exports": {
@@ -57,7 +57,7 @@
     "@eslint/js": "^10.0.1",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-sonarjs": "^4.2.3",
-    "eslint-plugin-unicorn": "^80.0.0"
+    "eslint-plugin-unicorn": "^81.0.2"
   },
   "overrides": {
     "minimatch": "^11.0.10"
